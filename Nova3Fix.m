@@ -28,6 +28,45 @@ static inline void N3RunOnMainSync(dispatch_block_t block) {
     }
 }
 
+static UIInterfaceOrientation N3CurrentInterfaceOrientation(UIView *view) {
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *scene = view.window.windowScene;
+        if (!scene) {
+            for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+                if ([s isKindOfClass:[UIWindowScene class]] &&
+                    s.activationState == UISceneActivationStateForegroundActive) {
+                    scene = (UIWindowScene *)s;
+                    break;
+                }
+            }
+        }
+        if (scene) {
+            return scene.interfaceOrientation;
+        }
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    return [UIApplication sharedApplication].statusBarOrientation;
+#pragma clang diagnostic pop
+}
+
+static BOOL N3ShouldFlipTouchForView(UIView *view) {
+    if (N3CurrentInterfaceOrientation(view) != UIInterfaceOrientationLandscapeRight) {
+        return NO;
+    }
+    if (!view) {
+        return YES;
+    }
+    if ([NSBundle bundleForClass:[view class]] == [NSBundle mainBundle]) {
+        return YES;
+    }
+    Class eaglLayerClass = NSClassFromString(@"CAEAGLLayer");
+    if (eaglLayerClass && [view.layer isKindOfClass:eaglLayerClass]) {
+        return YES;
+    }
+    return NO;
+}
+
 @interface N3OrientationDonor : NSObject
 - (UIInterfaceOrientationMask)application:(UIApplication *)application
     supportedInterfaceOrientationsForWindow:(UIWindow *)window;
@@ -168,6 +207,30 @@ static void N3PatchViewControllerClass(Class cls) {
 
 @end
 
+@implementation UITouch (Nova3Fix)
+
+- (CGPoint)n3_locationInView:(UIView *)view {
+    CGPoint pt = [self n3_locationInView:view];
+    if (N3ShouldFlipTouchForView(view)) {
+        CGRect bounds = view ? view.bounds : [UIScreen mainScreen].bounds;
+        pt.x = bounds.size.width - pt.x;
+        pt.y = bounds.size.height - pt.y;
+    }
+    return pt;
+}
+
+- (CGPoint)n3_previousLocationInView:(UIView *)view {
+    CGPoint pt = [self n3_previousLocationInView:view];
+    if (N3ShouldFlipTouchForView(view)) {
+        CGRect bounds = view ? view.bounds : [UIScreen mainScreen].bounds;
+        pt.x = bounds.size.width - pt.x;
+        pt.y = bounds.size.height - pt.y;
+    }
+    return pt;
+}
+
+@end
+
 __attribute__((constructor))
 static void Nova3FixInit(void) {
     @autoreleasepool {
@@ -188,6 +251,9 @@ static void Nova3FixInit(void) {
         N3SwizzleInstanceMethod([UIApplication class], @selector(setDelegate:), @selector(n3_setDelegate:));
         N3SwizzleInstanceMethod([UIApplication class], @selector(supportedInterfaceOrientationsForWindow:), @selector(n3_supportedInterfaceOrientationsForWindow:));
 
-        NSLog(@"[Nova3Fix] Loaded with home indicator & dual-landscape fix.");
+        N3SwizzleInstanceMethod([UITouch class], @selector(locationInView:), @selector(n3_locationInView:));
+        N3SwizzleInstanceMethod([UITouch class], @selector(previousLocationInView:), @selector(n3_previousLocationInView:));
+
+        NSLog(@"[Nova3Fix] Loaded with touch orientation fix.");
     }
 }
