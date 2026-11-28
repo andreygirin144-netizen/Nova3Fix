@@ -1,7 +1,6 @@
 name: Build Nova3Fix dylib
 
 on:
-  push:
   workflow_dispatch:
 
 jobs:
