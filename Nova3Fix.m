@@ -10,12 +10,50 @@ static void N3SwizzleInstanceMethod(Class cls, SEL origSel, SEL swizSel) {
     }
 }
 
+static void N3ForceInstanceMethod(Class targetCls, SEL targetSel, Class donorCls, SEL donorSel) {
+    if (!targetCls) return;
+    Method donorMethod = class_getInstanceMethod(donorCls, donorSel);
+    if (!donorMethod) return;
+    IMP donorIMP = method_getImplementation(donorMethod);
+    if (class_getMethodImplementation(targetCls, targetSel) != donorIMP) {
+        class_replaceMethod(targetCls, targetSel, donorIMP, method_getTypeEncoding(donorMethod));
+    }
+}
+
 static inline void N3RunOnMainSync(dispatch_block_t block) {
     if ([NSThread isMainThread]) {
         block();
     } else {
         dispatch_sync(dispatch_get_main_queue(), block);
     }
+}
+
+@interface N3OrientationDonor : NSObject
+- (UIInterfaceOrientationMask)application:(UIApplication *)application
+    supportedInterfaceOrientationsForWindow:(UIWindow *)window;
+@end
+
+@implementation N3OrientationDonor
+- (UIInterfaceOrientationMask)application:(UIApplication *)application
+    supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    return UIInterfaceOrientationMaskLandscape;
+}
+@end
+
+@interface UIViewController (Nova3Fix)
+- (BOOL)n3_prefersHomeIndicatorAutoHidden;
+- (UIInterfaceOrientationMask)n3_supportedInterfaceOrientations;
+- (BOOL)n3_shouldAutorotate;
+@end
+
+static void N3PatchViewControllerClass(Class cls) {
+    if (!cls) return;
+    N3ForceInstanceMethod(cls, @selector(prefersHomeIndicatorAutoHidden),
+                          [UIViewController class], @selector(n3_prefersHomeIndicatorAutoHidden));
+    N3ForceInstanceMethod(cls, @selector(supportedInterfaceOrientations),
+                          [UIViewController class], @selector(n3_supportedInterfaceOrientations));
+    N3ForceInstanceMethod(cls, @selector(shouldAutorotate),
+                          [UIViewController class], @selector(n3_shouldAutorotate));
 }
 
 @implementation UIView (Nova3Fix)
@@ -56,7 +94,18 @@ static inline void N3RunOnMainSync(dispatch_block_t block) {
 
 - (void)n3_setRootViewController:(UIViewController *)rootViewController {
     N3RunOnMainSync(^{
+        if (rootViewController) {
+            N3PatchViewControllerClass([rootViewController class]);
+        }
         [self n3_setRootViewController:rootViewController];
+        if (rootViewController) {
+            if (@available(iOS 11.0, *)) {
+                [rootViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
+            }
+            if (@available(iOS 16.0, *)) {
+                [rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+            }
+        }
     });
 }
 
@@ -74,6 +123,9 @@ static inline void N3RunOnMainSync(dispatch_block_t block) {
                         animated:(BOOL)flag
                       completion:(void (^)(void))completion {
     N3RunOnMainSync(^{
+        if (viewControllerToPresent) {
+            N3PatchViewControllerClass([viewControllerToPresent class]);
+        }
         [self n3_presentViewController:viewControllerToPresent animated:flag completion:completion];
     });
 }
@@ -82,6 +134,36 @@ static inline void N3RunOnMainSync(dispatch_block_t block) {
     N3RunOnMainSync(^{
         [self n3_dismissViewControllerAnimated:flag completion:completion];
     });
+}
+
+- (BOOL)n3_prefersHomeIndicatorAutoHidden {
+    return YES;
+}
+
+- (UIInterfaceOrientationMask)n3_supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskLandscape;
+}
+
+- (BOOL)n3_shouldAutorotate {
+    return YES;
+}
+
+@end
+
+@implementation UIApplication (Nova3Fix)
+
+- (void)n3_setDelegate:(id<UIApplicationDelegate>)delegate {
+    if (delegate) {
+        N3ForceInstanceMethod([delegate class],
+                              @selector(application:supportedInterfaceOrientationsForWindow:),
+                              [N3OrientationDonor class],
+                              @selector(application:supportedInterfaceOrientationsForWindow:));
+    }
+    [self n3_setDelegate:delegate];
+}
+
+- (UIInterfaceOrientationMask)n3_supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    return UIInterfaceOrientationMaskLandscape;
 }
 
 @end
@@ -101,6 +183,11 @@ static void Nova3FixInit(void) {
         N3SwizzleInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:), @selector(n3_presentViewController:animated:completion:));
         N3SwizzleInstanceMethod([UIViewController class], @selector(dismissViewControllerAnimated:completion:), @selector(n3_dismissViewControllerAnimated:completion:));
 
-        NSLog(@"[Nova3Fix] Loaded successfully.");
+        N3PatchViewControllerClass([UIViewController class]);
+
+        N3SwizzleInstanceMethod([UIApplication class], @selector(setDelegate:), @selector(n3_setDelegate:));
+        N3SwizzleInstanceMethod([UIApplication class], @selector(supportedInterfaceOrientationsForWindow:), @selector(n3_supportedInterfaceOrientationsForWindow:));
+
+        NSLog(@"[Nova3Fix] Loaded with home indicator & dual-landscape fix.");
     }
 }
