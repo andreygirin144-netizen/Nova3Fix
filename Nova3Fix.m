@@ -81,6 +81,7 @@ static BOOL N3ShouldFlipTouchForView(UIView *view) {
 
 @interface UIViewController (Nova3Fix)
 - (BOOL)n3_prefersHomeIndicatorAutoHidden;
+- (UIRectEdge)n3_preferredScreenEdgesDeferringSystemGestures;
 - (UIInterfaceOrientationMask)n3_supportedInterfaceOrientations;
 - (BOOL)n3_shouldAutorotate;
 @end
@@ -89,6 +90,8 @@ static void N3PatchViewControllerClass(Class cls) {
     if (!cls) return;
     N3ForceInstanceMethod(cls, @selector(prefersHomeIndicatorAutoHidden),
                           [UIViewController class], @selector(n3_prefersHomeIndicatorAutoHidden));
+    N3ForceInstanceMethod(cls, @selector(preferredScreenEdgesDeferringSystemGestures),
+                          [UIViewController class], @selector(n3_preferredScreenEdgesDeferringSystemGestures));
     N3ForceInstanceMethod(cls, @selector(supportedInterfaceOrientations),
                           [UIViewController class], @selector(n3_supportedInterfaceOrientations));
     N3ForceInstanceMethod(cls, @selector(shouldAutorotate),
@@ -140,6 +143,7 @@ static void N3PatchViewControllerClass(Class cls) {
         if (rootViewController) {
             if (@available(iOS 11.0, *)) {
                 [rootViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
+                [rootViewController setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
             }
             if (@available(iOS 16.0, *)) {
                 [rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
@@ -176,7 +180,11 @@ static void N3PatchViewControllerClass(Class cls) {
 }
 
 - (BOOL)n3_prefersHomeIndicatorAutoHidden {
-    return YES;
+    return NO;
+}
+
+- (UIRectEdge)n3_preferredScreenEdgesDeferringSystemGestures {
+    return UIRectEdgeAll;
 }
 
 - (UIInterfaceOrientationMask)n3_supportedInterfaceOrientations {
@@ -254,6 +262,6 @@ static void Nova3FixInit(void) {
         N3SwizzleInstanceMethod([UITouch class], @selector(locationInView:), @selector(n3_locationInView:));
         N3SwizzleInstanceMethod([UITouch class], @selector(previousLocationInView:), @selector(n3_previousLocationInView:));
 
-        NSLog(@"[Nova3Fix] Loaded with touch orientation fix.");
+        NSLog(@"[Nova3Fix] Loaded with edge protection & touch orientation fix.");
     }
 }
