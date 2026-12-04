@@ -28,9 +28,12 @@ static inline void N3RunOnMainSync(dispatch_block_t block) {
     }
 }
 
-static UIInterfaceOrientation N3CurrentInterfaceOrientation(UIView *view) {
+static UIInterfaceOrientation N3CurrentInterfaceOrientation(UIView *view, UIWindow *fallbackWindow) {
     if (@available(iOS 13.0, *)) {
-        UIWindowScene *scene = view.window.windowScene;
+        UIWindow *window = [view isKindOfClass:[UIWindow class]]
+            ? (UIWindow *)view
+            : (view.window ?: fallbackWindow);
+        UIWindowScene *scene = window.windowScene;
         if (!scene) {
             for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
                 if ([s isKindOfClass:[UIWindowScene class]] &&
@@ -50,8 +53,8 @@ static UIInterfaceOrientation N3CurrentInterfaceOrientation(UIView *view) {
 #pragma clang diagnostic pop
 }
 
-static BOOL N3ShouldFlipTouchForView(UIView *view) {
-    if (N3CurrentInterfaceOrientation(view) != UIInterfaceOrientationLandscapeRight) {
+static BOOL N3ShouldFlipTouchForView(UIView *view, UIWindow *touchWindow) {
+    if (N3CurrentInterfaceOrientation(view, touchWindow) != UIInterfaceOrientationLandscapeRight) {
         return NO;
     }
     if (!view) {
@@ -65,6 +68,16 @@ static BOOL N3ShouldFlipTouchForView(UIView *view) {
         return YES;
     }
     return NO;
+}
+
+static inline CGPoint N3AdjustTouchPoint(CGPoint pt, UIView *view, UIWindow *touchWindow) {
+    if (N3ShouldFlipTouchForView(view, touchWindow)) {
+        UIView *boundsView = view ?: touchWindow;
+        CGRect bounds = boundsView ? boundsView.bounds : [UIScreen mainScreen].bounds;
+        pt.x = bounds.size.width - pt.x;
+        pt.y = bounds.size.height - pt.y;
+    }
+    return pt;
 }
 
 @interface N3OrientationDonor : NSObject
@@ -130,6 +143,18 @@ static void N3PatchViewControllerClass(Class cls) {
     });
 }
 
+- (void)n3_bringSubviewToFront:(UIView *)view {
+    N3RunOnMainSync(^{
+        [self n3_bringSubviewToFront:view];
+    });
+}
+
+- (void)n3_sendSubviewToBack:(UIView *)view {
+    N3RunOnMainSync(^{
+        [self n3_sendSubviewToBack:view];
+    });
+}
+
 @end
 
 @implementation UIWindow (Nova3Fix)
@@ -166,7 +191,8 @@ static void N3PatchViewControllerClass(Class cls) {
                         animated:(BOOL)flag
                       completion:(void (^)(void))completion {
     N3RunOnMainSync(^{
-        if (viewControllerToPresent) {
+        if (viewControllerToPresent &&
+            [NSBundle bundleForClass:[viewControllerToPresent class]] == [NSBundle mainBundle]) {
             N3PatchViewControllerClass([viewControllerToPresent class]);
         }
         [self n3_presentViewController:viewControllerToPresent animated:flag completion:completion];
@@ -219,22 +245,12 @@ static void N3PatchViewControllerClass(Class cls) {
 
 - (CGPoint)n3_locationInView:(UIView *)view {
     CGPoint pt = [self n3_locationInView:view];
-    if (N3ShouldFlipTouchForView(view)) {
-        CGRect bounds = view ? view.bounds : [UIScreen mainScreen].bounds;
-        pt.x = bounds.size.width - pt.x;
-        pt.y = bounds.size.height - pt.y;
-    }
-    return pt;
+    return N3AdjustTouchPoint(pt, view, self.window);
 }
 
 - (CGPoint)n3_previousLocationInView:(UIView *)view {
     CGPoint pt = [self n3_previousLocationInView:view];
-    if (N3ShouldFlipTouchForView(view)) {
-        CGRect bounds = view ? view.bounds : [UIScreen mainScreen].bounds;
-        pt.x = bounds.size.width - pt.x;
-        pt.y = bounds.size.height - pt.y;
-    }
-    return pt;
+    return N3AdjustTouchPoint(pt, view, self.window);
 }
 
 @end
@@ -247,14 +263,14 @@ static void Nova3FixInit(void) {
         N3SwizzleInstanceMethod([UIView class], @selector(insertSubview:aboveSubview:), @selector(n3_insertSubview:aboveSubview:));
         N3SwizzleInstanceMethod([UIView class], @selector(insertSubview:belowSubview:), @selector(n3_insertSubview:belowSubview:));
         N3SwizzleInstanceMethod([UIView class], @selector(removeFromSuperview), @selector(n3_removeFromSuperview));
+        N3SwizzleInstanceMethod([UIView class], @selector(bringSubviewToFront:), @selector(n3_bringSubviewToFront:));
+        N3SwizzleInstanceMethod([UIView class], @selector(sendSubviewToBack:), @selector(n3_sendSubviewToBack:));
 
         N3SwizzleInstanceMethod([UIWindow class], @selector(setRootViewController:), @selector(n3_setRootViewController:));
         N3SwizzleInstanceMethod([UIWindow class], @selector(makeKeyAndVisible), @selector(n3_makeKeyAndVisible));
 
         N3SwizzleInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:), @selector(n3_presentViewController:animated:completion:));
         N3SwizzleInstanceMethod([UIViewController class], @selector(dismissViewControllerAnimated:completion:), @selector(n3_dismissViewControllerAnimated:completion:));
-
-        N3PatchViewControllerClass([UIViewController class]);
 
         N3SwizzleInstanceMethod([UIApplication class], @selector(setDelegate:), @selector(n3_setDelegate:));
         N3SwizzleInstanceMethod([UIApplication class], @selector(supportedInterfaceOrientationsForWindow:), @selector(n3_supportedInterfaceOrientationsForWindow:));
